@@ -1,12 +1,18 @@
 # SupplyWatch
 
+[![API Tests](https://github.com/malhar-sk/supplywatch/actions/workflows/api-tests.yml/badge.svg)](https://github.com/malhar-sk/supplywatch/actions/workflows/api-tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 SupplyWatch is a B2B SaaS MVP for small manufacturing and electronics companies that need an API-first way to monitor potential critical-mineral supply disruptions and trigger automated alerts before sourcing risk impacts production.
 
 ## Local setup
 1. Ensure Python 3.11+ and PostgreSQL are available.
 2. Copy envs: `cp .env.example .env`
-3. Install deps: `pip install -r requirements.txt`
-4. Run API: `uvicorn main:app --reload`
+3. The service lives in `supplywatch/`: `cd supplywatch`
+4. Install deps: `pip install -r requirements.txt`
+5. Run API: `uvicorn main:app --reload`
+
+CI (`.github/workflows/api-tests.yml`) does the same against a PostgreSQL 16 service and runs the Postman collection with Newman.
 
 ## .env.example
 - `DATABASE_URL`: async PostgreSQL DSN.
@@ -64,4 +70,13 @@ python -c "from scheduler.jobs import run_pipeline_once; import asyncio; asyncio
 ```
 
 ## Upgrading to agent mode
-`ingest/base.py` defines `BaseIngestor` with strict `fetch -> normalize -> run` behavior, making each ingestor portable as a standalone tool without refactoring. `signals/scorer.py` exposes a pure, side-effect-free scoring function (`disruption_score`) that can be wrapped as a deterministic LLM-callable tool in v2.
+`supplywatch/ingest/base.py` defines `BaseIngestor` with strict `fetch -> normalize -> run` behavior, making each ingestor portable as a standalone tool without refactoring. `supplywatch/signals/scorer.py` exposes a pure, side-effect-free scoring function (`disruption_score`) that can be wrapped as a deterministic LLM-callable tool in v2.
+
+## What came next
+
+[supplywatch-copilot](https://github.com/malhar-sk/supplywatch-copilot) builds on this API: a RAG copilot with
+measured evals, a LangGraph agent, an MCP server and signed-webhook alerting through n8n.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
