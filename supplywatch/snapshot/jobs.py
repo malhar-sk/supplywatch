@@ -30,6 +30,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import AsyncSessionLocal, DailySnapshot, Material
+from core.limits import fetch_slot
 from ingest.comtrade import ComtradeIngestor
 from ingest.sanctions import SanctionsIngestor
 from ingest.usgs import USGSIngestor
@@ -59,14 +60,25 @@ def summarize(material_name: str, score: int, factors: dict) -> str:
     return f"{material_name}: {band} (score {score}/100), driven mainly by {label}."
 
 
+# One bounded retry per source per run, after a short wait. Only here: the
+# ingestors themselves fail fast, so retries never multiply across layers.
+RETRY_DELAY_SECONDS = 2.0
+
+
 async def _run_one_ingestor(cls, material_name: str) -> MaterialSignal | None:
     ingestor = cls(material_name)
-    try:
-        raw = await ingestor.fetch()
-        return await ingestor.normalize(raw)
-    except Exception as exc:  # an ingestor failing must not block the others
-        log.warning("snapshot: %s failed for %s: %s", ingestor.source_name, material_name, exc)
-        return None
+    for attempt in (1, 2):
+        try:
+            async with fetch_slot():
+                raw = await ingestor.fetch()
+            return await ingestor.normalize(raw)
+        except Exception as exc:  # an ingestor failing must not block the others
+            if attempt == 1:
+                log.info("snapshot: %s failed for %s, retrying once: %s", ingestor.source_name, material_name, exc)
+                await asyncio.sleep(RETRY_DELAY_SECONDS)
+            else:
+                log.warning("snapshot: %s failed for %s: %s", ingestor.source_name, material_name, exc)
+    return None
 
 
 async def _collect_signals(material_name: str) -> list[MaterialSignal]:

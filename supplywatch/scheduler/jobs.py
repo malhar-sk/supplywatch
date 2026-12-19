@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from alerts.dispatcher import AlertDispatcher
 from core.database import AlertHistory, AlertSubscription, AsyncSessionLocal, DisruptionScore, Material, RawSignal
+from core.limits import fetch_slot
 from ingest.comtrade import ComtradeIngestor
 from ingest.sanctions import SanctionsIngestor
 from ingest.usgs import USGSIngestor
@@ -26,7 +27,8 @@ async def _fetch_material_raw(material_name: str) -> list[tuple[str, dict, Mater
     async def _one(cls):
         ingestor = cls(material_name)
         try:
-            raw = await ingestor.fetch()
+            async with fetch_slot():  # at most MAX_CONCURRENT_FETCHES at once
+                raw = await ingestor.fetch()
             signal = await ingestor.normalize(raw)
             return ingestor.source_name, raw, signal
         except Exception as exc:
