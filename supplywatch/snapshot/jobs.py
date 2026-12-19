@@ -23,19 +23,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date
+from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.clock import utc_today
 from core.database import AsyncSessionLocal, DailySnapshot, Material
 from core.limits import fetch_slot
 from ingest.comtrade import ComtradeIngestor
 from ingest.sanctions import SanctionsIngestor
 from ingest.usgs import USGSIngestor
-from signals.models import MaterialSignal, missing_sources
-from signals.scorer import DisruptionScorer
+from signals.models import EXPECTED_SOURCES, MaterialSignal, missing_sources
+from signals.scorer import RULE_VERSION, DisruptionScorer
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +61,28 @@ def summarize(material_name: str, score: int, factors: dict) -> str:
     return f"{material_name}: {band} (score {score}/100), driven mainly by {label}."
 
 
+def source_status(signals: list[MaterialSignal]) -> dict:
+    """Pure: {source: {"status": "ok" | "missing", "fetched_at": iso | None}}
+    for every expected source."""
+    by_source = {s.source: s for s in signals}
+    out = {}
+    for src in EXPECTED_SOURCES:
+        sig = by_source.get(src)
+        out[src] = {
+            "status": "ok" if sig is not None else "missing",
+            "fetched_at": sig.metadata.get("fetched_at") if sig is not None else None,
+        }
+    return out
+
+
+def collect_evidence(signals: list[MaterialSignal]) -> list[dict]:
+    """Pure: the news stories the export factor counted (ingest/sanctions.py)."""
+    for sig in signals:
+        if sig.source == "sanctions":
+            return list(sig.metadata.get("evidence", []))
+    return []
+
+
 # One bounded retry per source per run, after a short wait. Only here: the
 # ingestors themselves fail fast, so retries never multiply across layers.
 RETRY_DELAY_SECONDS = 2.0
@@ -71,7 +94,12 @@ async def _run_one_ingestor(cls, material_name: str) -> MaterialSignal | None:
         try:
             async with fetch_slot():
                 raw = await ingestor.fetch()
-            return await ingestor.normalize(raw)
+            signal = await ingestor.normalize(raw)
+            # When this run received the value. It can come from the
+            # in-process cache (core/cache.py), so the upstream fetch may be
+            # up to one cache TTL older.
+            signal.metadata.setdefault("fetched_at", datetime.now(timezone.utc).isoformat())
+            return signal
         except Exception as exc:  # an ingestor failing must not block the others
             if attempt == 1:
                 log.info("snapshot: %s failed for %s, retrying once: %s", ingestor.source_name, material_name, exc)
@@ -104,7 +132,7 @@ async def run_daily_snapshot(db: AsyncSession | None = None, snapshot_date: date
         async with AsyncSessionLocal() as owned_db:
             return await run_daily_snapshot(owned_db, snapshot_date)
 
-    snapshot_date = snapshot_date or date.today()
+    snapshot_date = snapshot_date or utc_today()
     materials = (await db.execute(select(Material))).scalars().all()
     results = []
 
@@ -129,6 +157,8 @@ async def run_daily_snapshot(db: AsyncSession | None = None, snapshot_date: date
             continue
         score, factors = DisruptionScorer.score(collected)
         summary = summarize(material.name, score, factors)
+        sources = source_status(collected)
+        evidence = collect_evidence(collected)
 
         existing = (
             await db.execute(
@@ -152,6 +182,9 @@ async def run_daily_snapshot(db: AsyncSession | None = None, snapshot_date: date
             score=score,
             factors=factors,
             summary=summary,
+            rule_version=RULE_VERSION,
+            sources=sources,
+            evidence=evidence,
         )
         stmt = stmt.on_conflict_do_update(
             constraint="uq_daily_snapshot_material_date",
@@ -159,6 +192,9 @@ async def run_daily_snapshot(db: AsyncSession | None = None, snapshot_date: date
                 "score": stmt.excluded.score,
                 "factors": stmt.excluded.factors,
                 "summary": stmt.excluded.summary,
+                "rule_version": stmt.excluded.rule_version,
+                "sources": stmt.excluded.sources,
+                "evidence": stmt.excluded.evidence,
                 "updated_at": stmt.excluded.updated_at,
             },
         )

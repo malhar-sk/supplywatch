@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.clock import utc_today
 from core.database import AsyncSessionLocal, GuestDemoSnapshot
 from signals.models import missing_sources
 from signals.scorer import DisruptionScorer
@@ -41,7 +42,7 @@ async def run_guest_snapshot(db: AsyncSession | None = None, snapshot_date: date
         async with AsyncSessionLocal() as owned_db:
             return await run_guest_snapshot(owned_db, snapshot_date)
 
-    snapshot_date = snapshot_date or date.today()
+    snapshot_date = snapshot_date or utc_today()
     results = []
 
     # Same concurrent-fetch, sequential-write split as snapshot/jobs.py:
@@ -102,7 +103,7 @@ async def run_guest_snapshot(db: AsyncSession | None = None, snapshot_date: date
 
 async def get_guest_brief(db: AsyncSession, days: int = 7) -> list[dict]:
     """Read-only guest brief. Reads GuestDemoSnapshot only."""
-    cutoff = date.today() - timedelta(days=days)
+    cutoff = utc_today() - timedelta(days=days)
     brief = []
     for material_name in GUEST_DEMO_MATERIALS:
         rows = (

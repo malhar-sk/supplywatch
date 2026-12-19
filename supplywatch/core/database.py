@@ -9,7 +9,19 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from core.config import get_settings
 
 settings = get_settings()
-engine = create_async_engine(settings.database_url, future=True, echo=False)
+# Pool settings: one long-running process on Railway, so a small pool. Pre-ping
+# drops connections the server closed (Railway restarts, idle timeouts)
+# instead of failing the next query; recycle replaces connections older than
+# 30 minutes. Values are conservative defaults, not measured against load.
+engine = create_async_engine(
+    settings.database_url,
+    future=True,
+    echo=False,
+    pool_size=5,
+    max_overflow=5,
+    pool_pre_ping=True,
+    pool_recycle=1800,
+)
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 
@@ -100,6 +112,12 @@ class DailySnapshot(Base):
     score: Mapped[int] = mapped_column(Integer, nullable=False)
     factors: Mapped[dict] = mapped_column(JSONB)
     summary: Mapped[str] = mapped_column(Text)
+    # Why / when / from what (Task 3). Added to existing databases by
+    # scripts/sql/trust_columns.sql; rows written before it are backfilled
+    # as rule_version "v1-averaged" and have no sources or evidence.
+    rule_version: Mapped[str | None] = mapped_column(Text, nullable=True)  # signals.scorer.RULE_VERSION
+    sources: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # {source: {"status", "fetched_at"}}
+    evidence: Mapped[list | None] = mapped_column(JSONB, nullable=True)  # top news stories counted (Task 2)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc)
