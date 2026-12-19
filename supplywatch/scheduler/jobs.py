@@ -60,9 +60,9 @@ async def run_pipeline(db: AsyncSession | None = None):
             db.add(RawSignal(material_id=material.id, source=source_name, raw_data=raw))
             collected.append(signal)
         # A failed source is not a zero reading: with one missing, scoring
-        # would either read the failure as "no risk" or inflate the other
-        # factors (disruption_score averages per record). Skip the score and
-        # its alerts for this run; the raw rows that did arrive are kept.
+        # would read its factor as 0, i.e. the failure as "no risk". Skip the
+        # score and its alerts for this run; the raw rows that did arrive
+        # are kept.
         missing = missing_sources(collected)
         if missing:
             print(f"[warn] skipping score and alerts for {material.name}: no data from {', '.join(missing)}")
