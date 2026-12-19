@@ -8,8 +8,8 @@ Failed fetches: an ingestor that cannot get data raises SourceUnavailable
 (it no longer returns a neutral 0), and that source is dropped. A material
 with any source missing is skipped for the run -- no row is written and an
 existing row is left untouched -- because scoring the partial set would
-either read a failure as "no risk" or, via disruption_score()'s per-record
-averaging, inflate the other factors. The last good snapshot stays in place.
+read the missing factor as 0, i.e. a failure as "no risk". The last good
+snapshot stays in place.
 
 Idempotency: the write is an upsert keyed on (material_id, snapshot_date).
 Re-running this job for a date that already has a row updates that row in
