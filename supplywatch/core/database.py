@@ -87,12 +87,32 @@ class AlertSubscription(Base):
 
 
 class AlertHistory(Base):
+    """Alert outbox and history (Task 4).
+
+    The pipeline writes a row with status "pending" in the same transaction
+    as the score; a separate sender step sends pending/failed rows and marks
+    them "sent" or "failed" (with an attempt count). The unique key stops a
+    rerun from queueing the same alert twice. sent_at is when the row was
+    queued, then when it was actually sent. Rows from before the outbox
+    have no material_id/alert_date/band and were backfilled as "sent".
+    New columns are added to existing databases by
+    scripts/sql/trust_columns.sql.
+    """
+
     __tablename__ = "alert_history"
+    __table_args__ = (
+        UniqueConstraint("subscription_id", "material_id", "alert_date", "band", name="uq_alert_outbox_key"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     subscription_id: Mapped[int] = mapped_column(ForeignKey("alert_subscriptions.id"), index=True)
     score_at_trigger: Mapped[int] = mapped_column(Integer, nullable=False)
     message: Mapped[str] = mapped_column(Text)
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    material_id: Mapped[int | None] = mapped_column(ForeignKey("materials.id"), nullable=True)
+    alert_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    band: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class DailySnapshot(Base):

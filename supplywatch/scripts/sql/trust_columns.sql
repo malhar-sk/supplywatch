@@ -1,4 +1,5 @@
--- SupplyWatch: columns for "why, when, and from what" (APP-TASKS.md Task 3).
+-- SupplyWatch: columns for "why, when, and from what" (APP-TASKS.md Task 3)
+-- and the alert outbox (Task 4).
 --
 -- BEFORE RUNNING: take a backup of the database. This script changes
 -- existing tables.
@@ -28,5 +29,19 @@ ALTER TABLE daily_snapshots ADD COLUMN IF NOT EXISTS evidence jsonb;
 -- labelled v1-averaged here too, because this script cannot tell them
 -- apart from live rows. See the pull request for the decision this needs.
 UPDATE daily_snapshots SET rule_version = 'v1-averaged' WHERE rule_version IS NULL;
+
+-- Task 4: alert outbox. Existing alert_history rows were sent directly by
+-- the old pipeline, so they get status 'sent' (via the column default at
+-- creation); new rows default to 'pending'. Old rows keep alert_date NULL,
+-- so earlier same-day repeats do not clash with the unique key (NULLs are
+-- distinct in a Postgres unique index).
+ALTER TABLE alert_history ADD COLUMN IF NOT EXISTS material_id integer REFERENCES materials(id);
+ALTER TABLE alert_history ADD COLUMN IF NOT EXISTS alert_date date;
+ALTER TABLE alert_history ADD COLUMN IF NOT EXISTS band varchar(16);
+ALTER TABLE alert_history ADD COLUMN IF NOT EXISTS status varchar(16) NOT NULL DEFAULT 'sent';
+ALTER TABLE alert_history ALTER COLUMN status SET DEFAULT 'pending';
+ALTER TABLE alert_history ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_alert_outbox_key
+    ON alert_history (subscription_id, material_id, alert_date, band);
 
 COMMIT;
