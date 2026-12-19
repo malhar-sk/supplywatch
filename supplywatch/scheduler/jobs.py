@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from alerts.dispatcher import AlertDispatcher
 from core.database import AlertHistory, AlertSubscription, AsyncSessionLocal, DisruptionScore, Material, RawSignal
+from core.limits import fetch_slot
 from ingest.comtrade import ComtradeIngestor
 from ingest.sanctions import SanctionsIngestor
 from ingest.usgs import USGSIngestor
@@ -26,7 +27,8 @@ async def _fetch_material_raw(material_name: str) -> list[tuple[str, dict, Mater
     async def _one(cls):
         ingestor = cls(material_name)
         try:
-            raw = await ingestor.fetch()
+            async with fetch_slot():  # at most MAX_CONCURRENT_FETCHES at once
+                raw = await ingestor.fetch()
             signal = await ingestor.normalize(raw)
             return ingestor.source_name, raw, signal
         except Exception as exc:
@@ -60,9 +62,9 @@ async def run_pipeline(db: AsyncSession | None = None):
             db.add(RawSignal(material_id=material.id, source=source_name, raw_data=raw))
             collected.append(signal)
         # A failed source is not a zero reading: with one missing, scoring
-        # would either read the failure as "no risk" or inflate the other
-        # factors (disruption_score averages per record). Skip the score and
-        # its alerts for this run; the raw rows that did arrive are kept.
+        # would read its factor as 0, i.e. the failure as "no risk". Skip the
+        # score and its alerts for this run; the raw rows that did arrive
+        # are kept.
         missing = missing_sources(collected)
         if missing:
             print(f"[warn] skipping score and alerts for {material.name}: no data from {', '.join(missing)}")

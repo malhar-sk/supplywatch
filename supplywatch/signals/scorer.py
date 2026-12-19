@@ -1,5 +1,17 @@
 from signals.models import MaterialSignal
 
+# Version of the scoring rules. Bump it whenever the way the score is
+# calculated changes, so stored scores from different rules are never
+# compared as if they were on the same scale.
+#   v1-averaged:     each factor was averaged over all records passed in, so a
+#                    live run (one single-factor record per source) divided
+#                    every factor by 3.
+#   v2-merged-scale: each factor is taken from the record that carries it
+#                    (largest value per factor), so a live run with three
+#                    single-factor records scores the same as the backtest's
+#                    one merged record.
+RULE_VERSION = "v2-merged-scale"
+
 # Base weights -- unchanged from the original, documented methodology.
 # Dynamic weighting (below) starts from exactly these and bounds its swing
 # around them, rather than replacing them, so the original fixed-weight
@@ -41,7 +53,8 @@ def compute_dynamic_weights(price: int, export: int, trade: int) -> dict[str, fl
 def disruption_score(signals: list[MaterialSignal]) -> tuple[int, dict]:
     """Pure scoring function with no side effects.
 
-    Three real factors, each normalized to 0-100:
+    Three real factors, each normalized to 0-100 and taken from the record
+    that carries it (largest value per factor, see RULE_VERSION):
     - price delta (trailing price momentum)
     - export restriction mentions (real news-scan signal)
     - trade concentration (real, static HHI)
@@ -53,9 +66,15 @@ def disruption_score(signals: list[MaterialSignal]) -> tuple[int, dict]:
     if not signals:
         return 0, {"price": 0, "export": 0, "trade": 0}
 
-    price = min(100, max(0, int(sum(max(0, s.price_delta) for s in signals) / len(signals))))
-    export = min(100, max(0, int(sum(min(100, s.export_mentions * 20) for s in signals) / len(signals))))
-    trade = min(100, max(0, int(sum(min(100, s.trade_hhi / 100) for s in signals) / len(signals))))
+    # Each live source sets only its own factor (usgs: price, sanctions:
+    # export, comtrade: trade) and leaves the others at 0. Take the largest
+    # value per factor rather than averaging over the records: averaging
+    # divided every factor by the record count, putting live scores at about
+    # a third of the backtest scale. With one record (the backtest) this is
+    # identical to the old formula.
+    price = min(100, max(0, int(max(max(0, s.price_delta) for s in signals))))
+    export = min(100, max(0, int(max(min(100, s.export_mentions * 20) for s in signals))))
+    trade = min(100, max(0, int(max(min(100, s.trade_hhi / 100) for s in signals))))
 
     weights = compute_dynamic_weights(price, export, trade)
     score = int(price * weights["price"] + export * weights["export"] + trade * weights["trade"])

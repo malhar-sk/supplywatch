@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 
 from core.database import AsyncSessionLocal, Base, DailySnapshot, Material, engine
 from signals.models import MaterialSignal
+from signals.scorer import RULE_VERSION
 from snapshot.jobs import run_daily_snapshot
 
 TEST_MATERIAL = ("Cobalt", "Co", "Battery Metal", ["DRC", "Indonesia"])
@@ -77,6 +78,12 @@ def test_snapshot_job_is_idempotent():
 
         try:
             assert len(rows) == 1, f"expected exactly 1 row after two runs, got {len(rows)}"
+            # Task 3: each row says under which rules and from which sources.
+            assert rows[0].rule_version == RULE_VERSION
+            assert {src: info["status"] for src, info in rows[0].sources.items()} == {
+                "usgs": "ok", "comtrade": "ok", "sanctions": "ok"
+            }
+            assert rows[0].evidence == []
         finally:
             await _clean()
 

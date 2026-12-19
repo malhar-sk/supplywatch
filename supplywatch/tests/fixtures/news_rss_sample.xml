@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>test feed</title>
+<item><title>China tightens gallium export controls - Reuters</title><link>https://example.com/a1</link><pubDate>Wed, 16 Dec 2026 08:00:00 GMT</pubDate><description>&lt;a href="x"&gt;China tightens gallium export controls&lt;/a&gt;</description><source url="https://example.com">Reuters</source></item>
+<item><title>China tightens gallium export controls - Mining Weekly</title><link>https://example.com/a2</link><pubDate>Wed, 16 Dec 2026 09:00:00 GMT</pubDate><description>repost</description><source url="https://example.com">Mining Weekly</source></item>
+<item><title>China Tightens Gallium Export Controls. - FT</title><link>https://example.com/a3</link><pubDate>Wed, 16 Dec 2026 10:00:00 GMT</pubDate><description>repost</description><source url="https://example.com">FT</source></item>
+<item><title>Chipmakers scramble for supply - Bloomberg</title><link>https://example.com/b1</link><pubDate>Thu, 17 Dec 2026 07:00:00 GMT</pubDate><description>Shortages of gallium hit wafer lines</description><source url="https://example.com">Bloomberg</source></item>
+<item><title>Oil sanctions widen - AP</title><link>https://example.com/c1</link><pubDate>Thu, 17 Dec 2026 12:00:00 GMT</pubDate><description>Crude export sanctions, nothing about the metal</description><source url="https://example.com">AP</source></item>
+<item><title>Gallium price spike eases - Metal Bulletin</title><link>https://example.com/d1</link><pubDate>Fri, 18 Dec 2026 06:00:00 GMT</pubDate><description>prices</description><source url="https://example.com">Metal Bulletin</source></item>
+<item><title>Gallium supply disruption feared - Nikkei</title><link>https://example.com/e1</link><pubDate>Fri, 18 Dec 2026 11:00:00 GMT</pubDate><description>Japan</description><source url="https://example.com">Nikkei</source></item>
+<item><title>Old gallium story - Reuters</title><link>https://example.com/old</link><pubDate>Mon, 30 Nov 2026 08:00:00 GMT</pubDate><description>old</description><source url="https://example.com">Reuters</source></item>
+<item><title>Broken date gallium story - X</title><link>https://example.com/bad</link><pubDate>not a date</pubDate><description>bad</description><source url="https://example.com">X</source></item>
+</channel></rss>

@@ -30,13 +30,14 @@ def test_disruption_score_exact_value_for_fixed_input():
         MaterialSignal(material="Lithium", source="comtrade", trade_hhi=5000),
     ]
     score, factors = disruption_score(signals)
-    # factors are unchanged from the original scorer (price=6, export=13,
-    # trade=16 -- see the averaging math in disruption_score). trade is
-    # highest, so it's dominant: price loses 30%*0.30=0.09 -> 0.21, export
-    # loses 30%*0.40=0.12 -> 0.28, trade gains both -> 0.30+0.09+0.12=0.51.
-    # score = int(6*0.21 + 13*0.28 + 16*0.51) = int(1.26+3.64+8.16) = 13.
-    assert (score, factors) == (13, {"price": 6, "export": 13, "trade": 16})
-
+    # Rule v2-merged-scale: each factor comes from the record that carries
+    # it, no longer divided by the record count. price=20, export=2*20=40,
+    # trade=5000/100=50. trade is highest, so it's dominant: price loses
+    # 30%*0.30=0.09 -> 0.21, export loses 30%*0.40=0.12 -> 0.28, trade gains
+    # both -> 0.30+0.09+0.12=0.51.
+    # score = int(20*0.21 + 40*0.28 + 50*0.51) = int(4.2+11.2+25.5) = 40.
+    # (Under v1-averaged the factors were 6/13/16 and the score 13.)
+    assert (score, factors) == (40, {"price": 20, "export": 40, "trade": 50})
 
 def test_scheduler_public_surface_unchanged():
     """The existing threshold-alert/digest pipeline's public functions must

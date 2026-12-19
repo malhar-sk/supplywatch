@@ -18,6 +18,7 @@ per-material lines, colored by risk band.
 
 from __future__ import annotations
 
+import html
 import io
 import os
 import sys
@@ -35,7 +36,7 @@ from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from snapshot.delta import compute_trend  # pure function — no async engine involved
+from snapshot.delta import compute_trend, latest_rule_version_only  # pure functions — no async engine involved
 
 load_dotenv()
 
@@ -152,8 +153,29 @@ def _sync_dsn() -> str:
 
 
 @st.cache_resource
+def _connection_holder() -> dict:
+    """One shared connection per dashboard process, kept in a mutable holder
+    so it can be replaced when the server drops it."""
+    return {"conn": None}
+
+
 def _connection():
-    return psycopg2.connect(_sync_dsn())
+    """The shared connection, reconnecting if Railway closed it (restart,
+    idle timeout) or a failed query left it unusable."""
+    holder = _connection_holder()
+    conn = holder["conn"]
+    if conn is not None and not conn.closed:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("select 1")
+            return conn
+        except psycopg2.Error:
+            try:
+                conn.close()
+            except psycopg2.Error:
+                pass
+    holder["conn"] = psycopg2.connect(_sync_dsn())
+    return holder["conn"]
 
 
 def _clean(html: str) -> str:
@@ -175,7 +197,8 @@ def _fetch_daily_briefs():
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute(
             """
-            select m.name, m.symbol, ds.score, ds.summary, ds.snapshot_date
+            select m.name, m.symbol, ds.score, ds.summary, ds.snapshot_date,
+                   ds.factors, ds.sources, ds.evidence, ds.rule_version
             from materials m
             join daily_snapshots ds on ds.material_id = m.id
             where ds.snapshot_date = (
@@ -187,17 +210,24 @@ def _fetch_daily_briefs():
         latest = cur.fetchall()
 
         cur.execute(
-            "select material_id, snapshot_date, score from daily_snapshots order by material_id, snapshot_date"
+            "select material_id, snapshot_date, score, rule_version from daily_snapshots order by material_id, snapshot_date"
         )
         history_rows = cur.fetchall()
 
         cur.execute("select id, name from materials")
         id_to_name = {row["id"]: row["name"] for row in cur.fetchall()}
 
-    history_by_material: dict[str, list[int]] = {}
+    rows_by_material: dict[str, list[dict]] = {}
     for row in history_rows:
         name = id_to_name.get(row["material_id"])
-        history_by_material.setdefault(name, []).append(row["score"])
+        rows_by_material.setdefault(name, []).append(row)
+
+    # Trend and sparkline compare only rows scored under the latest rule
+    # version, so a scoring-rule change does not show as a jump in risk.
+    history_by_material: dict[str, list[int]] = {
+        name: [r["score"] for r in latest_rule_version_only(rows, lambda r: r["rule_version"])]
+        for name, rows in rows_by_material.items()
+    }
 
     return latest, history_by_material
 
@@ -282,7 +312,52 @@ def _sparkline_svg(scores: list[int], color: str, width: int = 236, height: int 
     """)
 
 
-def _render_card(name: str, symbol: str | None, score: int, summary: str, history: list[int]) -> str:
+def _safe_link(url: str) -> str | None:
+    """Only plain https links from stored evidence are rendered."""
+    return url if isinstance(url, str) and url.startswith("https://") else None
+
+
+def _render_provenance(as_of, latest_date, factors: dict | None, sources: dict | None,
+                       evidence: list | None, rule_version: str | None) -> str:
+    """The "as of when, from which sources, under which rules, and what
+    evidence" block under a card. Every stored value is HTML-escaped: news
+    titles and publishers come from outside feeds."""
+    e = html.escape
+    parts = []
+    if as_of is not None:
+        if latest_date is not None and as_of < latest_date:
+            parts.append(f'<div class="sw-incomplete">Incomplete today. Last good reading: {e(str(as_of))}</div>')
+        parts.append(f'<div class="sw-prov">As of {e(str(as_of))} (UTC)</div>')
+    if factors:
+        f = " · ".join(f"{e(label)} {e(str(factors.get(key, '–')))}"
+                       for key, label in (("price", "Price"), ("export", "Export"), ("trade", "Trade")))
+        parts.append(f'<div class="sw-prov">Factors: {f}</div>')
+    if sources:
+        s = ", ".join(
+            f"{e(src)} {'ok' if (info or {}).get('status') == 'ok' else 'missing'}"
+            for src, info in sources.items()
+        )
+        parts.append(f'<div class="sw-prov">Sources: {s}</div>')
+    elif as_of is not None:
+        parts.append('<div class="sw-prov">Sources: not recorded for this reading</div>')
+    if evidence:
+        items = []
+        for story in evidence[:3]:
+            title = e(str(story.get("title", "")))
+            link = _safe_link(story.get("link", ""))
+            date_txt = e(str(story.get("published", ""))[:10])
+            items.append(
+                f'<li><a href="{e(link)}" target="_blank" rel="noopener noreferrer">{title}</a> {date_txt}</li>'
+                if link else f"<li>{title} {date_txt}</li>"
+            )
+        parts.append(f'<ul class="sw-evidence">{"".join(items)}</ul>')
+    if rule_version or as_of is not None:
+        parts.append(f'<div class="sw-prov sw-rule">Rules: {e(rule_version or "not recorded")}</div>')
+    return "".join(parts)
+
+
+def _render_card(name: str, symbol: str | None, score: int, summary: str, history: list[int],
+                 provenance: str = "") -> str:
     band = _risk_band(score)
     trend = compute_trend(history) if history else "unchanged"
     tmeta = TREND_META[trend]
@@ -305,6 +380,7 @@ def _render_card(name: str, symbol: str | None, score: int, summary: str, histor
       </div>
       <div class="sw-summary">{summary}</div>
       <div class="sw-sparkline">{spark}</div>
+      {provenance}
     </div>
     """)
 
@@ -559,6 +635,11 @@ st.markdown(
     .sw-summary {{ font-family: 'Inter'; font-size: 0.8rem; color: {T['text_secondary']}; line-height: 1.5; margin-top: 10px; min-height: 2.6em; }}
     .sw-sparkline {{ margin-top: 12px; line-height: 0; }}
     .sw-nohistory {{ font-family: 'Inter'; font-size: 0.72rem; color: {T['text_faint']}; padding: 14px 0; }}
+    .sw-prov {{ font-family: 'Inter'; font-size: 0.72rem; color: {T['text_muted']}; line-height: 1.5; margin-top: 4px; }}
+    .sw-rule {{ font-family: 'JetBrains Mono', monospace; color: {T['text_faint']}; }}
+    .sw-incomplete {{ font-family: 'Inter'; font-size: 0.75rem; font-weight: 600; color: #fbbf24; margin-top: 10px; }}
+    .sw-evidence {{ font-family: 'Inter'; font-size: 0.72rem; color: {T['text_secondary']}; margin: 6px 0 0 0; padding-left: 16px; }}
+    .sw-evidence a {{ color: {T['text_secondary']}; }}
 
     [data-baseweb="tag"] {{ background-color: {T['tag_bg']} !important; border: 1px solid {T['tag_border']} !important; }}
     [data-baseweb="tag"] span, [data-baseweb="tag"] * {{ color: {T['tag_text']} !important; fill: {T['tag_text']} !important; font-family: 'Inter'; }}
@@ -606,8 +687,15 @@ if page == "Daily Brief":
             '<div class="sw-section-caption">Authenticated view — one card per material, 7-day trend from the delta/history module.</div>',
             unsafe_allow_html=True,
         )
+        # A material whose newest row is older than the newest row of any
+        # material was skipped on the latest run (a source failed).
+        latest_date = max(row["snapshot_date"] for row in latest)
         cards = [
-            _render_card(row["name"], row["symbol"], row["score"], row["summary"], history.get(row["name"], []))
+            _render_card(
+                row["name"], row["symbol"], row["score"], row["summary"], history.get(row["name"], []),
+                _render_provenance(row["snapshot_date"], latest_date, row["factors"], row["sources"],
+                                   row["evidence"], row["rule_version"]),
+            )
             for row in latest
         ]
         _render_grid(cards)
