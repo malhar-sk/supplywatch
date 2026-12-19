@@ -36,6 +36,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from core.database import AsyncSessionLocal, DailySnapshot, GuestDemoSnapshot, Material
+from signals.scorer import RULE_VERSION
 from snapshot.backtest import run_backtest
 from snapshot.delta import compute_trend
 from snapshot.guest import GUEST_DEMO_MATERIALS
@@ -64,11 +65,12 @@ async def main() -> None:
 
             stmt = pg_insert(DailySnapshot).values(
                 material_id=name_to_id[material], snapshot_date=snap_date,
-                score=score, factors=factors, summary=summary,
+                score=score, factors=factors, summary=summary, rule_version=RULE_VERSION,
             )
             stmt = stmt.on_conflict_do_update(
                 constraint="uq_daily_snapshot_material_date",
-                set_={"score": stmt.excluded.score, "factors": stmt.excluded.factors, "summary": stmt.excluded.summary},
+                set_={"score": stmt.excluded.score, "factors": stmt.excluded.factors, "summary": stmt.excluded.summary,
+                      "rule_version": stmt.excluded.rule_version},
             )
             await db.execute(stmt)
 

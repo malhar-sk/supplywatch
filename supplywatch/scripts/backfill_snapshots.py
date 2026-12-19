@@ -17,13 +17,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
-from datetime import date, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from sqlalchemy import select
 
+from core.clock import utc_today
 from core.database import AsyncSessionLocal, Base, Material, engine
 from snapshot.guest import run_guest_snapshot
 from snapshot.jobs import run_daily_snapshot
@@ -53,7 +54,7 @@ async def ensure_materials_seeded() -> None:
 
 async def backfill(days: int) -> None:
     await ensure_materials_seeded()
-    start = date.today() - timedelta(days=days - 1)
+    start = utc_today() - timedelta(days=days - 1)
     for offset in range(days):
         snapshot_date = start + timedelta(days=offset)
         real_results = await run_daily_snapshot(snapshot_date=snapshot_date)

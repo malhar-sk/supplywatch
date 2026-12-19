@@ -100,7 +100,7 @@ def test_a_feed_with_no_recent_items_is_a_real_count_of_zero():
     response = MagicMock()
     response.content = b"<rss><channel></channel></rss>"
     with patch("ingest.sanctions.requests.get", return_value=response):
-        assert asyncio.run(SanctionsIngestor("Cobalt").fetch()) == {"mentions": 0}
+        assert asyncio.run(SanctionsIngestor("Cobalt").fetch()) == {"mentions": 0, "stories": []}
     cache.clear()
 
 
